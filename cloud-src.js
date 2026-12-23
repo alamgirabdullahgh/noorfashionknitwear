@@ -114,7 +114,7 @@ const localJSON = () => LS.getItem(KEY) || '';
 function hasLocalData() {
   try {
     const d = JSON.parse(localJSON());
-    return !!(d && ((d.w && d.w.length) || Object.keys(d.a || {}).length || (d.t || []).length || (d.i || []).length || (d.m || []).length));
+    return !!(d && ((d.w && d.w.length) || Object.keys(d.a || {}).length || (d.t || []).length || (d.i || []).length || (d.m || []).length || (d.l || []).length));
   } catch (e) { return false; }
 }
 function state() {
