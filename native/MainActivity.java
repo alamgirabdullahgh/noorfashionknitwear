@@ -6,6 +6,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.view.Window;
+import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -14,6 +15,16 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(UpdaterPlugin.class);
         super.onCreate(savedInstanceState);
         applyBars();
+        // phone back button: the page steps back first (window.__nfBack); close the app only from home
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override public void handleOnBackPressed() {
+                try {
+                    getBridge().getWebView().evaluateJavascript(
+                        "(function(){try{return window.__nfBack?window.__nfBack():false}catch(e){return false}})()",
+                        v -> { if (!"true".equals(v)) finish(); });
+                } catch (Exception e) { finish(); }
+            }
+        });
     }
 
     @Override
