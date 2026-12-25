@@ -2,7 +2,7 @@
    Bundled by the build workflow into www/cloud.js */
 import { initializeApp } from 'firebase/app';
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, EmailAuthProvider, reauthenticateWithCredential, updatePassword, deleteUser } from 'firebase/auth';
-import { initializeFirestore, doc, collection, getDoc, setDoc, updateDoc, writeBatch, onSnapshot, deleteDoc, getDocsFromServer } from 'firebase/firestore';
+import { initializeFirestore, doc, collection, getDoc, getDocFromServer, runTransaction, setDoc, updateDoc, writeBatch, onSnapshot, deleteDoc, getDocsFromServer } from 'firebase/firestore';
 
 const cfg = {
   apiKey: 'AIzaSyDJmVnJVChTZDV-OzOcGkLXvRG4kTu0ZJQ',
@@ -216,6 +216,7 @@ function subscribe(u) {
       const adm0 = c.p.role === 'admin', f = c.f || [];
       if (adm0) isAdm = true; /* সাইডবারের মেনুর জন্য; আসল যাচাই নিচে admins/{uid} থেকে */
       cacheReady = !!(f[0] && (adm0 || f[1]));
+      applyAccess();
     }
   } catch (e) { /* ignore */ }
   const IM = { includeMetadataChanges: true }; /* সার্ভার নিশ্চিত করলে (ডেটা একই হলেও) আবার জানায়, তাই "সার্ভার থেকে এসেছে" ধরা নির্ভরযোগ্য */
@@ -247,6 +248,7 @@ function subscribe(u) {
         applyMembers(u, q.docs.map(d => ({ id: d.id, ...d.data() })));
       }, e => { memLoaded = true; memErr = errText(e) + ((e && e.code) ? ' [' + e.code + ']' : ''); render(); });
     }
+    applyAccess();
     quietRender();
   }, e => { memErr = errText(e) + ((e && e.code) ? ' [' + e.code + ']' : ''); render(); });
   clearTimeout(memT);
@@ -282,17 +284,217 @@ async function loadMembers() {
   memBusy = false; render();
 }
 function unsubscribeAll() {
-  [unProf, unAdm, unMem, unOrg, unStats].forEach(f => f && f());
-  unProf = unAdm = unMem = unOrg = unStats = null; stats = null; statsKey = ''; prof = null; isAdm = false; members = []; warned = false; profLoaded = memLoaded = statsLoaded = cacheReady = false; memErr = ''; memAt = 0; memBusy = false; memOnce = false; hadProf = false; clearTimeout(memT);
+  stopSync();
+  [unProf, unAdm, unMem, unStats].forEach(f => f && f());
+  unProf = unAdm = unMem = unStats = null; stats = null; statsKey = ''; prof = null; isAdm = false; members = []; warned = false; profLoaded = memLoaded = statsLoaded = cacheReady = false; memErr = ''; memAt = 0; memBusy = false; memOnce = false; hadProf = false; clearTimeout(memT);
 }
-function onStateChange() {
-  if (state() === 'ok') { if (!unOrg) startSync(); }
-  else if (unOrg) { unOrg(); unOrg = null; }
+function onStateChange() { applyAccess(); }
+
+/* ---------- পদ অনুযায়ী তথ্য: প্রতিটি ভাগ আলাদা ডকুমেন্ট (org/{ভাগ}), নিয়মে আটকানো (firestore.rules) ---------- */
+const PARTS = ['cfg', 'staff', 'stock_on', 'stock_off', 'sales_on', 'sales_off', 'adm'];
+const ACCESS = {
+  admin: { read: PARTS, write: PARTS },
+  office: { read: ['cfg', 'staff', 'stock_off'], write: ['staff', 'stock_off'] },
+  mkt: { read: ['cfg', 'stock_on', 'sales_on'], write: ['stock_on', 'sales_on'] }
+};
+const stable = v => v === undefined ? 'u' : v === null || typeof v !== 'object' ? JSON.stringify(v)
+  : Array.isArray(v) ? '[' + v.map(stable).join(',') + ']'
+    : '{' + Object.keys(v).filter(k => v[k] !== undefined).sort().map(k => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}';
+const eq = (a, b) => stable(a) === stable(b);
+const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+/* তিন দিক মেলানো: b = শেষ মিলে থাকা অবস্থা, l = এই ফোন, r = সার্ভার। দুই দিকেই বদলালে এই ফোনেরটা থাকে */
+function merge3(b, l, r) {
+  if (eq(l, b)) return r;
+  if (eq(r, b) || eq(l, r)) return l;
+  if (Array.isArray(l) && Array.isArray(r)) {
+    const map = a => { const m = new Map(), n = {}; (Array.isArray(a) ? a : []).forEach(x => { let k = x && x.id; if (k === undefined) { const s = stable(x); n[s] = (n[s] || 0) + 1; k = s + '#' + n[s]; } m.set(k, x); }); return m; };
+    const B = map(b), L = map(l), R = map(r), out = [];
+    new Set([...R.keys(), ...L.keys()]).forEach(k => { const v = merge3(B.get(k), L.get(k), R.get(k)); if (v !== undefined) out.push(v); });
+    return out;
+  }
+  if (isObj(l) && isObj(r)) {
+    const o = {};
+    new Set([...Object.keys(r), ...Object.keys(l)]).forEach(k => { const v = merge3(isObj(b) ? b[k] : undefined, l[k], r[k]); if (v !== undefined) o[k] = v; });
+    return o;
+  }
+  return l;
+}
+const chan = x => x && x.k === 'on' ? 'on' : 'off';
+const itemChan = x => x && x.k === 'off' ? 'off' : 'on';
+function split(d) {
+  const { w, a, i, m, l, ex, s, ...rest } = d || {};
+  const items = i || [], offIds = new Set(items.filter(x => itemChan(x) === 'off').map(x => x.id));
+  const moves = c => (m || []).filter(x => (offIds.has(x.i) ? 'off' : 'on') === c);
+  return {
+    cfg: s ? { s } : {},
+    staff: { w: w || [], a: a || {} },
+    stock_on: { i: items.filter(x => itemChan(x) === 'on'), m: moves('on') },
+    stock_off: { i: items.filter(x => itemChan(x) === 'off'), m: moves('off') },
+    sales_on: { l: (l || []).filter(x => chan(x) === 'on'), ex: (ex || []).filter(x => chan(x) === 'on') },
+    sales_off: { l: (l || []).filter(x => chan(x) === 'off'), ex: (ex || []).filter(x => chan(x) === 'off') },
+    adm: { t: [], ...rest }
+  };
+}
+function compose(p) {
+  const d = {};
+  PARTS.forEach(k => { const v = p[k]; if (!v) return; Object.keys(v).forEach(f => { d[f] = Array.isArray(v[f]) ? (d[f] || []).concat(v[f]) : v[f]; }); });
+  return d;
+}
+const parse = s => { try { return JSON.parse(s) || {}; } catch (e) { return {}; } };
+const localData = () => parse(localJSON());
+const baseGet = () => parse(LS.getItem('nf_base'));
+const baseSet = b => LS.setItem('nf_base', JSON.stringify(b));
+const partRef = k => doc(db, 'org', k);
+const mineRef = w => doc(db, 'mine', w);
+const packed = v => ({ json: JSON.stringify(v), ts: Date.now(), by: user.email });
+
+let role = '', accKey = '', gen = 0, mode_ = '', unParts = [], remote = {}, retryT = 0;
+const roleOf = () => !prof || prof.status !== 'approved' ? '' : (isAdm || prof.role === 'admin') ? 'admin' : ['office', 'mkt', 'worker'].includes(prof.post) ? prof.post : 'none';
+function wipeLocal() {
+  ['nf1_bak', 'nf_base', 'nf_dirty', 'nf_sync_ts', 'nf_mode'].forEach(k => LS.removeItem(k));
+  LS.removeItem(KEY);
+  try { if (window.NFApply) window.NFApply('{}'); } catch (e) { /* ignore */ }
+}
+function stopSync() {
+  gen++; unParts.forEach(f => f()); unParts = []; if (unOrg) { unOrg(); unOrg = null; }
+  remote = {}; mode_ = ''; role = ''; accKey = ''; pendingTs = 0; busy = false; clearTimeout(retryT);
+}
+function applyAccess() {
+  if (!user || !prof) return;
+  const r = roleOf();
+  if (!r) { if (accKey) stopSync(); if (prof.role !== 'admin' && LS.getItem('nf_owner')) { wipeLocal(); LS.removeItem('nf_owner'); } return; }
+  const key = user.uid + '|' + r + '|' + (prof.wid || '');
+  if (key === accKey) return;
+  stopSync(); accKey = key; role = r;
+  const prev = LS.getItem('nf_owner');
+  if (prev !== key && !(prev === null && r === 'admin')) wipeLocal(); /* অন্য ব্যক্তি বা অন্য পদ: আগের তথ্য ফোনে রাখা হয় না */
+  LS.setItem('nf_owner', key); LS.setItem('nf_role', r);
+  if (window.NFAccess) window.NFAccess(r);
+  if (r !== 'none') startSync();
+}
+const fail = (g, text) => { if (g !== gen) return; syncMsg = text; tst(text); render(); };
+async function startSync() {
+  const g = gen;
+  if (role === 'worker') return startWorker(g);
+  if (LS.getItem('nf_mode') === 'split') return startSplit(g);
+  try {
+    const c = await getDocFromServer(partRef('cfg'));
+    if (g !== gen) return;
+    if (!c.exists()) {
+      if (role !== 'admin') { fail(g, 'অ্যাডমিন অ্যাপ হালনাগাদ করে একবার খুললে তথ্য আসবে'); retry(g); return; }
+      await migrate();
+      if (g !== gen) return;
+    }
+    startSplit(g);
+  } catch (e) {
+    if (g !== gen) return;
+    if (/permission-denied/.test((e && e.code) || '')) {
+      if (role === 'admin') return startLegacy(); /* নতুন নিয়ম এখনো বসানো হয়নি */
+      fail(g, 'তথ্যের নতুন নিয়ম এখনো বসানো হয়নি। অ্যাডমিনকে জানান');
+    }
+    retry(g);
+  }
+}
+function retry(g) { clearTimeout(retryT); retryT = setTimeout(() => { if (g === gen) startSync(); }, 15000); }
+/* পুরনো এক ডকুমেন্টের (org/main) তথ্য ভাগ করে রাখা; একবারই হয়, করে অ্যাডমিন */
+async function migrate() {
+  const old = await getDocFromServer(orgRef());
+  const useLocal = !old.exists() || (LS.getItem('nf_dirty') === '1' && hasLocalData());
+  const src = useLocal ? localData() : parse(old.data().json), parts = split(src);
+  await runTransaction(db, async t => {
+    if ((await t.get(partRef('cfg'))).exists()) return;
+    PARTS.forEach(k => t.set(partRef(k), packed(parts[k])));
+  });
+  try { LS.setItem('nf1_bak', localJSON()); } catch (e) { /* ignore */ }
+  LS.setItem(KEY, JSON.stringify(src)); LS.removeItem('nf_dirty'); LS.removeItem('nf_base');
+  if (window.NFApply) window.NFApply(JSON.stringify(src));
+}
+function startSplit(g) {
+  if (g !== gen) return;
+  mode_ = 'split'; LS.setItem('nf_mode', 'split');
+  const need = ACCESS[role].read;
+  unParts = need.map(k => onSnapshot(partRef(k), snap => {
+    if (g !== gen || snap.metadata.hasPendingWrites || (snap.metadata.fromCache && !snap.exists())) return;
+    remote[k] = snap.exists() ? parse(snap.data().json) : split({})[k];
+    if (need.every(x => remote[x])) reconcile();
+  }, e => fail(g, 'সংযোগ হয়নি: ' + errText(e))));
+}
+function show(d) {
+  const j = JSON.stringify(d);
+  if (window.NFApply && window.NFApply(j)) LS.setItem(KEY, j);
+}
+function reconcile() {
+  const local = localData(), mine = split(local), base = baseGet(), dirty = LS.getItem('nf_dirty') === '1';
+  const merged = {};
+  ACCESS[role].read.forEach(k => {
+    merged[k] = base[k] ? merge3(base[k], mine[k], remote[k]) : dirty ? merge3(split({})[k], mine[k], remote[k]) : remote[k];
+    base[k] = remote[k];
+  });
+  const next = compose(merged);
+  baseSet(base);
+  if (!eq(split(next), mine)) { try { LS.setItem('nf1_bak', localJSON()); } catch (e) { /* ignore */ } show(next); }
+  LS.setItem('nf_sync_ts', String(Date.now())); syncMsg = '';
+  if (ACCESS[role].write.some(k => !eq(merged[k], remote[k]))) schedule(); else LS.removeItem('nf_dirty');
+  writeMine();
+  render();
+}
+async function pushSplit() {
+  if (busy || !navigator.onLine) return;
+  const g = gen, snap = split(localData()), base = baseGet();
+  const changed = ACCESS[role].write.filter(k => base[k] && !eq(snap[k], base[k]));
+  if (!changed.length) { if (ACCESS[role].read.every(k => base[k])) LS.removeItem('nf_dirty'); return; }
+  busy = true;
+  try {
+    for (const k of changed) {
+      const m = await runTransaction(db, async t => {
+        const s = await t.get(partRef(k)), v = merge3(base[k], snap[k], s.exists() ? parse(s.data().json) : split({})[k]);
+        t.set(partRef(k), packed(v));
+        return v;
+      });
+      if (g !== gen) return;
+      const now = split(localData()), all = {};
+      ACCESS[role].read.forEach(x => { all[x] = now[x]; });
+      all[k] = merge3(snap[k], now[k], m);
+      const b = baseGet(); b[k] = m; baseSet(b); remote[k] = m;
+      if (!eq(all[k], now[k])) show(compose(all));
+    }
+    syncMsg = ''; LS.setItem('nf_sync_ts', String(Date.now()));
+    writeMine();
+  } catch (e) { if (g === gen) fail(g, 'সিঙ্ক ব্যর্থ: ' + errText(e)); }
+  if (g !== gen) return;
+  busy = false; render();
+  const after = split(localData()), b2 = baseGet();
+  if (ACCESS[role].write.some(k => b2[k] && !eq(after[k], b2[k]))) { if (!syncMsg) schedule(); } else LS.removeItem('nf_dirty');
+}
+/* সাধারণ কর্মী যেন শুধু নিজেরটা পায়: প্রত্যেকের জন্য mine/{কর্মী-আইডি} */
+const mineSent = {};
+async function writeMine() {
+  if (role !== 'admin' && role !== 'office') return;
+  const d = localData(), ids = new Set();
+  for (const w of d.w || []) {
+    ids.add(w.id);
+    const a = {};
+    Object.keys(d.a || {}).forEach(day => { if (d.a[day][w.id]) a[day] = { [w.id]: d.a[day][w.id] }; });
+    const v = { w: [w], a, s: d.s }, key = stable(v);
+    if (mineSent[w.id] === key) continue;
+    mineSent[w.id] = key;
+    setDoc(mineRef(w.id), packed(v)).catch(() => { delete mineSent[w.id]; });
+  }
+  Object.keys(mineSent).forEach(id => { if (!ids.has(id)) { delete mineSent[id]; deleteDoc(mineRef(id)).catch(() => {}); } });
+}
+function startWorker(g) {
+  if (!prof.wid) return;
+  unOrg = onSnapshot(mineRef(prof.wid), snap => {
+    if (g !== gen) return;
+    show(snap.exists() ? parse(snap.data().json) : {});
+  }, e => fail(g, 'তথ্য আসেনি: ' + errText(e)));
 }
 
-/* ---------- shared data sync (org/main) ---------- */
+/* ---------- পুরনো নিয়মে চলা অ্যাডমিন: org/main ---------- */
 async function push() {
-  if (state() !== 'ok' || busy || !navigator.onLine) return;
+  if (state() !== 'ok') return;
+  if (mode_ === 'split') return pushSplit();
+  if (mode_ !== 'legacy' || busy || !navigator.onLine) return;
   busy = true;
   const json = localJSON(), ts = Date.now();
   pendingTs = ts;
@@ -312,7 +514,8 @@ function applyRemote(r) {
   try { if (typeof window.NFApply === 'function' && window.NFApply(r.json)) return; } catch (e) { /* fall back to reload */ }
   location.reload();
 }
-function startSync() {
+function startLegacy() {
+  mode_ = 'legacy'; LS.setItem('nf_mode', 'legacy');
   unOrg = onSnapshot(orgRef(), snap => {
     if (snap.metadata.hasPendingWrites) return;
     const dirty = LS.getItem('nf_dirty') === '1';
@@ -355,7 +558,8 @@ const css = `.nfc,.nfl{position:fixed;inset:0;z-index:99999;display:flex;font-fa
 .cd .mr div{flex:1;min-width:0;font-size:13px}.cd .mr b{display:block;font-size:14px;overflow:hidden;text-overflow:ellipsis}
 .cd .mr button{margin:0;padding:6px 12px;font-size:12px}.cd .mr .ma{flex:none;display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;max-width:52%}.cd .mr .ma button.dg{color:#c0392b;border-color:#c0392b}
 .cd .bd{font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--g2,#bdbdbd);color:var(--m,#6b6b6b)}
-.cd h4{margin:14px 0 2px;font-size:14px}`;
+.cd h4{margin:14px 0 2px;font-size:14px}
+.cd .mr{flex-wrap:wrap}.cd .mr .ps-row{flex:0 0 100%;display:grid;gap:8px}.cd .mr .ps-row button{margin:0;width:100%}`;
 const cssAx = `
 .nfl .ax{--ap:#0f5132;--apd:#0a3a24;--ag:#c9a84c;--abd:#dfe3e1;--atx:#1b2a22;--amu:#6b7a72;--afb:#fff;--ain:#e7f2ec;text-align:left}
 @media(prefers-color-scheme:dark){.nfl .ax{--ap:#2f7d5b;--apd:#1f5a40;--abd:#2f2f2f;--atx:#e6e6e6;--amu:#a2a2a2;--afb:#242424;--ain:#1f2a25}}
@@ -582,7 +786,21 @@ function delBox() {
 }
 function memberRowHTML(m) {
   return `<div><b>${esc(m.name || whoOf(m))}${m.title ? ' — ' + esc(m.title) : ''}</b>${m.phone ? ' · ' + esc(m.phone) : ''}${m.district ? ' · ' + esc(m.district) : ''} <span class="bd">${m.role === 'admin' ? 'অ্যাডমিন · ' : ''}${m.status === 'approved' ? 'চালু' : m.status === 'pending' ? 'অপেক্ষায়' : 'বন্ধ'}</span></div>
-    ${m.id === user.uid ? '' : `<div class="ma">` + (m.status !== 'approved' ? `<button class="pr" data-ap="${m.id}">অনুমোদন</button>` : '') + (m.status !== 'rejected' && m.role !== 'admin' ? `<button data-rj="${m.id}">${m.status === 'pending' ? 'বাতিল' : 'বন্ধ করুন'}</button>` : '') + (m.role === 'admin' ? `<button data-dm="${m.id}">অ্যাডমিন থেকে সরান</button>` : (m.status === 'approved' ? `<button data-ad="${m.id}">অ্যাডমিন করুন</button>` : '')) + (m.role === 'admin' ? '' : `<button class="dg" data-rm="${m.id}">মুছুন</button>`) + '</div>'}`;
+    ${m.id === user.uid ? '' : `<div class="ma">` + (m.status !== 'approved' ? `<button class="pr" data-ap="${m.id}">অনুমোদন</button>` : '') + (m.status !== 'rejected' && m.role !== 'admin' ? `<button data-rj="${m.id}">${m.status === 'pending' ? 'বাতিল' : 'বন্ধ করুন'}</button>` : '') + (m.role === 'admin' ? `<button data-dm="${m.id}">অ্যাডমিন থেকে সরান</button>` : (m.status === 'approved' ? `<button data-ad="${m.id}">অ্যাডমিন করুন</button>` : '')) + (m.role === 'admin' ? '' : `<button class="dg" data-rm="${m.id}">মুছুন</button>`) + '</div>'}${postHTML(m)}`;
+}
+const POSTS = [['', 'পদ দেওয়া হয়নি (কিছু দেখবে না)'], ['office', 'অফিস এডমিন'], ['mkt', 'মার্কেটিং ম্যানেজার'], ['worker', 'কর্মী']];
+function postHTML(m) {
+  if (m.role === 'admin' || m.id === user.uid || m.status === 'rejected') return '';
+  const opt = (v, t, cur) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(t)}</option>`;
+  let h = `<select data-post="${m.id}" aria-label="পদ">${POSTS.map(([v, t]) => opt(v, t, m.post || '')).join('')}</select>`;
+  if (m.post === 'worker') h += `<select data-wid="${m.id}" aria-label="কর্মী তালিকার কোন নামটি">${opt('', 'কর্মী তালিকার নাম বাছুন', m.wid || '')}${(localData().w || []).map(w => opt(w.id, w.n, m.wid || '')).join('')}</select>`;
+  return `<div class="ps-row">${h}</div>`;
+}
+async function setPost(id, patch) {
+  const prev = members;
+  localSet(prev.map(x => x.id === id ? { ...x, ...patch } : x));
+  try { await updateDoc(doc(db, 'members', id), { ...patch, decidedAt: Date.now(), decidedBy: user.email }); pfAfter(); tst('পদ সংরক্ষণ হয়েছে'); }
+  catch (e) { localSet(prev); tst(/permission/.test((e && e.code) || '') ? 'আগে Firebase Console-এ নতুন নিয়ম (Rules) বসান' : errText(e)); }
 }
 function countOf(list) {
   const c = { total: list.length, approved: 0, pending: 0, rejected: 0 };
@@ -617,6 +835,7 @@ function profRender(force) {
 function adminShell(el) {
   el.innerHTML = '<div class="pf-st" data-a="ld"></div><div data-a="msg"></div><div class="pf-st" data-a="st" hidden></div><div data-a="nt" hidden></div><div class="cd pf-ap" data-a="ap" hidden><h4 data-a="h"></h4><div data-a="rows"></div></div>';
   el._init = 1; el.onclick = onProfClick; el._h = null;
+  el.addEventListener('change', e => { const d = e.target.dataset; if (d.post) setPost(d.post, { post: e.target.value }); else if (d.wid) setPost(d.wid, { wid: e.target.value }); });
 }
 function adminRender() {
   const el = document.getElementById('nfa'); if (!el || !user) return;
@@ -765,5 +984,5 @@ onAuthStateChanged(auth, u => {
   render();
 });
 window.addEventListener('online', () => { if (state() === 'ok' && LS.getItem('nf_dirty') === '1') schedule(); });
-window.NFC = { isAdmin() { return !!isAdm; }, admin() { adminRender(); }, prof(reset) { if (reset) pf = { sec: '', field: '', err: '' }; profRender(!!reset); }, dirty() { LS.setItem('nf_dirty', '1'); if (state() === 'ok') schedule(); } };
+window.NFC = { isAdmin() { return !!isAdm; }, admin() { adminRender(); }, prof(reset) { if (reset) pf = { sec: '', field: '', err: '' }; profRender(!!reset); }, dirty() { if (role === 'worker' || role === 'none') return; LS.setItem('nf_dirty', '1'); if (state() === 'ok') schedule(); } };
 render();

@@ -9,6 +9,7 @@ service cloud.firestore {
     function isAdminPhone() {
       return signedIn() && request.auth.token.email in ['p1731141115@noorfashion.example', 'p1780972945@noorfashion.example'];
     }
+    function post(p) { return isApproved() && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.get('post', '') == p; }
     // The very first registered account claims the admin role (bootstrap doc + admin doc + member doc in one batch)
     function firstAdminClaim(uid) {
       return !exists(/databases/$(database)/documents/config/bootstrap)
@@ -47,11 +48,12 @@ service cloud.firestore {
       allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
       allow create: if signedIn() && request.auth.uid == uid
                     && request.resource.data.email == request.auth.token.email
+                    && !request.resource.data.keys().hasAny(['post', 'wid'])
                     && (request.resource.data.status == 'pending'
                         || (request.resource.data.status == 'approved' && (firstAdminClaim(uid) || isAdminPhone())));
       allow update: if (signedIn() && request.auth.uid == uid && isAdminPhone())
                     || (isAdmin()
-                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'decidedAt', 'decidedBy', 'role']))
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'decidedAt', 'decidedBy', 'role', 'post', 'wid']))
                     || (signedIn() && request.auth.uid == uid
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'title', 'org', 'orgType', 'mgmt', 'branch', 'phone', 'address', 'email']));
       allow delete: if isAdmin() || (signedIn() && request.auth.uid == uid);
@@ -63,9 +65,22 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // Shared organisation data: only approved members
-    match /org/main {
-      allow read, write: if isApproved();
+    // প্রতিষ্ঠানের তথ্য ভাগে ভাগে: এডমিন সব; অফিস এডমিন হাজিরা/কর্মী ও অফলাইন মজুদ;
+    // মার্কেটিং ম্যানেজার অনলাইন আয়-ব্যয় ও অনলাইন মজুদ (org/main ও বাকি সব শুধু এডমিন)
+    match /org/{part} {
+      allow read: if isAdmin()
+                  || (part in ['cfg', 'staff', 'stock_off'] && post('office'))
+                  || (part in ['cfg', 'stock_on', 'sales_on'] && post('mkt'));
+      allow write: if isAdmin()
+                  || (part in ['staff', 'stock_off'] && post('office'))
+                  || (part in ['stock_on', 'sales_on'] && post('mkt'));
+    }
+
+    // কর্মী শুধু নিজের হাজিরা ও বেতন পড়তে পারে
+    match /mine/{wid} {
+      allow read: if isAdmin() || post('office')
+                  || (post('worker') && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.get('wid', '') == wid);
+      allow write: if isAdmin() || post('office');
     }
   }
 }
