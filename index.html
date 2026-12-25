@@ -265,7 +265,7 @@ function pickM(i){const y=+DT.slice(0,4),d=Math.min(+DT.slice(8,10),new Date(y,i
 function menuM(){const m=$('#mm'),b=$('#mdd');if(!m.dataset.b){m.dataset.b='1';m.innerHTML=MN.map((n,i)=>`<span data-a="zp" data-i="${i}">${n}</span>`).join('')}const r=b.getBoundingClientRect(),w=Math.min(230,innerWidth-16);m.style.width=w+'px';m.style.left=Math.max(8,Math.min(r.left,innerWidth-w-8))+'px';m.style.top=Math.min(r.bottom+6,innerHeight-8)+'px';const o=m.classList.contains('open');m.classList.toggle('open',!o);[...m.children].forEach((x,i)=>x.classList.toggle('on',i==+DT.slice(5,7)-1))}
 let LM='',LE=null,CH='on';
 /* পদ অনুযায়ী কোন পাতা খোলা যাবে (admin = সব) */
-const PG={office:['h','a','w','s','p'],mkt:['f','s','p'],worker:['me','p'],none:['me','p']},LOCK={office:'off',mkt:'on'};
+const PG={office:['h','a','w','m','s','p'],mkt:['f','s','p'],worker:['me','p'],none:['me','p']},LOCK={office:'off',mkt:'on'};
 let ROLE=localStorage.getItem('nf_role')||'admin';
 const can=t=>!PG[ROLE]||PG[ROLE].includes(t),CHS=()=>LOCK[ROLE]?[LOCK[ROLE]]:['on','off'];
 window.NFAccess=r=>{ROLE=r;HIS=[];IE=null;ED=null;LE=null;LM='';T=PG[r]?PG[r][0]:'h';R();menu()};
