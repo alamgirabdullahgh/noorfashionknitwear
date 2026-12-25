@@ -84,6 +84,22 @@ public class UpdaterPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void print(final PluginCall call) {
+        getActivity().runOnUiThread(new Runnable() {
+            public void run() {
+                try {
+                    android.print.PrintManager pm = (android.print.PrintManager) getActivity().getSystemService(android.content.Context.PRINT_SERVICE);
+                    pm.print("Noor Fashion", getBridge().getWebView().createPrintDocumentAdapter("Noor Fashion"),
+                        new android.print.PrintAttributes.Builder().setMediaSize(android.print.PrintAttributes.MediaSize.ISO_A4.asLandscape()).build());
+                    call.resolve();
+                } catch (Exception e) {
+                    call.reject("print failed");
+                }
+            }
+        });
+    }
+
+    @PluginMethod
     public void share(PluginCall call) {
         try {
             android.content.Context c = getContext();
