@@ -137,7 +137,6 @@ html.nflock body>*:not(.nfl):not(#up):not(.nft){visibility:hidden!important}html
 :root{--bg:#f4f6f5;--c:#fff;--t:#14211b;--m:#5d6b64;--pr:#0f4d36;--pt:#fff;--pl:#e8f1ec;--g2:#b9c6bf;--l:#dfe6e2;--in:#f7f9f8;--ok:#137a50;--no:#b93a4a;--br:#c9a84c;--hd:#0f4d36;--hd2:#0a3a29;--sh:0 1px 2px rgba(16,40,28,.06),0 4px 16px -8px rgba(16,40,28,.14)}
 @media (prefers-color-scheme:dark){:root{--bg:#0c110f;--c:#151c19;--t:#e8efeb;--m:#96a59d;--pr:#7fd1a9;--pt:#06231a;--pl:#1d2d25;--g2:#46564e;--l:#26312c;--in:#1a2320;--ok:#4fd69c;--no:#ff8592;--br:#d7b965;--hd:#103d2c;--hd2:#0b2a1f;--sh:0 0 0 1px #222d28}}
 header{background:linear-gradient(160deg,var(--hd),var(--hd2));grid-template-columns:44px minmax(0,1fr) 44px;padding:calc(env(safe-area-inset-top,0px) + 12px) 16px 16px;box-shadow:0 4px 16px -6px rgba(6,30,20,.4)}
-header:after{content:"";position:absolute;left:0;right:0;bottom:5px;border-bottom:1.5px dashed var(--br);opacity:.7}
 #mb{background:rgba(255,255,255,.12);color:#fff;border-radius:12px}#mb i{border-color:var(--hd)}
 #co{color:#fff;font-size:24px}#sl{color:#e3cf94;font-size:12px;letter-spacing:.2px;margin-top:0}
 .pt{padding:20px 16px 4px}.pt h2{color:var(--t);font-size:20px}.pt small{font-size:12px}
@@ -190,6 +189,12 @@ nav .on .pb{background:var(--pr);color:var(--pt)}nav button:active .pb{backgroun
 .steps{display:flex;gap:8px;list-style:none;padding:0;margin:0 0 12px;counter-reset:s}.steps li{flex:1;counter-increment:s;font-size:11px;color:var(--m);background:var(--pl);border-radius:12px;padding:10px 8px}.steps li:before{content:counter(s,bengali);display:block;font-weight:700;font-size:16px;color:var(--pr)}.steps b{display:block;color:var(--t);font-size:12px}
 @media print{.sum,.qa{display:none}}
 .hint{margin:8px 0 0;font-size:13px;color:var(--m)}.hint:empty{display:none}.hint.w{color:var(--no);font-weight:600}
+/* labelled fields: name above, value inside */
+.fl{font-weight:600;line-height:1.4;margin:0 0 12px}.fl input,.fl select{margin:6px 0 0;font-weight:500;color:var(--t)}
+input,select,textarea{border:1px solid var(--g2);background:var(--c);padding-left:14px;padding-right:14px}
+input::placeholder,textarea::placeholder{color:var(--m);opacity:.6}
+.card>.btn:last-child:not(.s){display:block;width:100%;margin-top:4px}
+:has(>.fl)>.fl~.btn{align-self:flex-end;min-height:48px}
 </style><script>if(!localStorage.getItem('nf_ok'))document.documentElement.classList.add('nflock');setTimeout(function(){if(!window.NFC)document.documentElement.classList.remove('nflock')},8000)</script></head><body>
 <header><button id="mb" aria-label="মেনু"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M4 7h16M4 12h16M4 17h16"/></svg><i></i></button><div class="hc"><h1 id="co"></h1><small id="sl"></small></div><span></span></header>
 <div class="pt"><div class="dxr"><h2 id="tt"></h2><div class="dxp" id="db"><div id="mdd"><span id="mol" data-a="zm">Mon</span><div id="mm"></div></div><button class="dxn" data-a="ds" data-s="-1">◀</button><div class="dxw"><span class="dxt" id="dtx">00.00.00</span><input type="date" id="dxi"></div><button class="dxn" data-a="ds" data-s="1">▶</button><span class="dxa" id="zal" data-a="zt">All</span></div></div><small id="dd"></small></div>
@@ -328,4 +333,11 @@ $('#mb').onclick=()=>document.body.classList.contains('mo')?closeM():openM();$('
 setTimeout(refreshUpd,1200);setInterval(()=>{if(Date.now()-LAST>3e5)refreshUpd()},6e4);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshUpd()});
 if('serviceWorker'in navigator){const had=!!navigator.serviceWorker.controller;navigator.serviceWorker.register('sw.js').then(r=>{setInterval(()=>r.update(),36e5);document.addEventListener('visibilitychange',()=>{if(!document.hidden)r.update()})}).catch(()=>{});
 navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!had)return;const b=document.createElement('div');b.className='nft';b.textContent='🔄 নতুন সংস্করণ এসেছে, হালনাগাদ হচ্ছে…';b.style.cssText='position:fixed;top:12px;left:12px;right:12px;z-index:9;background:#111;color:#fff;border:1px solid #555;padding:12px;border-radius:16px;text-align:center;font-weight:700';document.body.appendChild(b);setTimeout(()=>location.reload(),1200)})}
-</script><script src="cloud.js"></script></body></html>
+</script><script src="cloud.js"></script><script>
+(()=>{const run=()=>document.querySelectorAll('#v input,#v select,#v textarea').forEach(e=>{
+if(/^(hidden|checkbox|radio|file|button|submit|range)$/.test(e.type)||e.closest('label,table,.ac,.dxw'))return;
+let t=(e.getAttribute('placeholder')||'').trim(),h='';const m=t.match(/^(.*?)\s*\((.*)\)$/);if(m){t=m[1];h=m[2]}
+if(!t&&e.tagName=='SELECT'&&[...e.options].some(o=>o.text.trim()=='স্টাফ'))t='ধরন';if(!t)return;const l=document.createElement('label');l.className='fl';l.textContent=t;const f=document.activeElement===e;e.before(l);l.append(e);e.placeholder=h;if(f)e.focus()});
+new MutationObserver(run).observe(document.getElementById('v'),{childList:true,subtree:true});run()})();
+</script>
+</body></html>
