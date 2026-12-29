@@ -1,0 +1,20 @@
+name: Firebase Rules বসানো
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [firestore.rules, tools/firebase/**, .github/workflows/firebase.yml]
+permissions:
+  contents: read
+jobs:
+  rules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm install --no-save firebase-admin@12
+      - env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: node tools/firebase/deploy.js
