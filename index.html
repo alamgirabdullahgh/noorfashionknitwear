@@ -310,8 +310,10 @@ ${fl('pn','পণ্যের নাম','text',e.pn)}<div class="two">${fl('q',
 <div class="card"><h3>২. ক্রেতা</h3>${fl('nm','নাম','text',e.nm)}${fl('mb','মোবাইল','tel',e.mb)}${fl('d','তারিখ','date',e.d)}${fl('nt','মন্তব্য','text',e.nt)}</div>
 ${retBox(e,all)}
 <div class="tot"><span>মোট</span><b id="lcalc">${LC(e.q,e.pr,UN(e.pid,e))}</b><button class="btn" data-a="ls">${LE=='new'?'বিক্রি সংরক্ষণ':'পরিবর্তন সংরক্ষণ'}</button></div>`}
-let LV='day';const OP=new Set(),DF=(d,o={day:'numeric',month:'long',year:'numeric'})=>d?new Date(d+'T00:00:00').toLocaleDateString('bn-BD',o):'';
-function ledger(){if(LM!='ex')CH=LM;if(LM=='ex')return xledger();const all=LL(LM);if(LE)return lform(all);
+let LV='';const OP=new Set(),DF=(d,o={day:'numeric',month:'long',year:'numeric'})=>d?new Date(d+'T00:00:00').toLocaleDateString('bn-BD',o):'';
+/* তারিখ-ট্যাব বাছা না থাকলে: আজ কিছু থাকলে আজ, নইলে সব (আগের তথ্য যেন চোখের আড়ালে না থাকে) */
+function ledger(){if(LM!='ex')CH=LM;if(LV)return ledger0();const k=LM=='ex'?XL():LL(LM);LV=k.some(x=>x.d==Z()||(x.rq>0&&x.rd==Z()))?'day':'all';try{return ledger0()}finally{LV=''}}
+function ledger0(){if(LM!='ex')CH=LM;if(LM=='ex')return xledger();const all=LL(LM);if(LE)return lform(all);
 const one=d=>{const day=all.filter(x=>x.d==d),ret=all.filter(x=>x.rq>0&&x.rd==d);return{day,ret,list:all.filter(x=>x.d==d||(x.rq>0&&x.rd==d)).sort((a,b)=>b.sn-a.sn),sale:LS_(day,LA),back:LS_(ret,LR)}},
 qty=l=>{const m={};l.forEach(x=>{const u=UN(x.pid,x);m[u]=(m[u]||0)+num(x.q)});return Object.entries(m).map(([u,q])=>H(q)+' '+E(u)).join(', ')},
 pcs=(l,r)=>{const m={};const at=x=>{const u=UN(x.pid,x);return m[u]=m[u]||[0,0]};l.forEach(x=>at(x)[0]+=num(x.q));r.forEach(x=>at(x)[1]+=num(x.rq));const k=Object.keys(m).length?Object.entries(m):[['পিস',[0,0]]],f=g=>k.map(([u,v])=>(g(v)<0?'−':'')+H(Math.abs(g(v)))+' '+E(u)).join(', ');return{s:f(v=>v[0]),r:f(v=>v[1]),n:f(v=>v[0]-v[1])}},
